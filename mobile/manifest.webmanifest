@@ -1,0 +1,29 @@
+{
+ "id": "./mobile/",
+ "name": "Emulsion Mobile",
+ "short_name": "Emulsion",
+ "start_url": "./",
+ "scope": "./",
+ "display": "standalone",
+ "background_color": "#0c0c0d",
+ "theme_color": "#0c0c0d",
+ "description": "GPU photo editor with RAW processing, smart masks, presets and film looks.",
+ "icons": [
+  {
+   "src": "../icons/icon-192.png",
+   "sizes": "192x192",
+   "type": "image/png"
+  },
+  {
+   "src": "../icons/icon-512.png",
+   "sizes": "512x512",
+   "type": "image/png"
+  },
+  {
+   "src": "../icons/icon-maskable-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "maskable"
+  }
+ ]
+}

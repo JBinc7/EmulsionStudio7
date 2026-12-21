@@ -17,6 +17,7 @@
 else if(!sessionStorage.getItem('emulsion.desk')&&matchMedia('(max-width:640px) and (pointer:coarse)').matches)location.replace('mobile/');}catch(e){}})();
 </script>
 <title>Emulsion Studio</title>
+<meta name="claude:search" content="Emulsion Studio is a dark, pro photo editor that runs in the browser, in the spirit of Lightroom. Import JPEGs and camera RAW files, then adjust light, colour, curves, masks and film looks on the GPU and export the result. RAW files open matched to how the camera rendered them.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;800&family=Inter+Tight:wght@600;700&family=Playfair+Display:ital,wght@0,400;0,700;0,900;1,700&family=DM+Serif+Display&family=Bebas+Neue&family=Archivo+Black&family=Caveat:wght@600&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
@@ -2396,7 +2397,7 @@ function calMat(st){
   for(let row=0;row<3;row++){const s=cols[0][row]+cols[1][row]+cols[2][row]||1;for(let col=0;col<3;col++)m[col*3+row]=cols[col][row]/s;}
   return m;
 }
-const PROFILES_LOOK={none:0,standard:1,vivid:2,flat:3,camera:5};
+const PROFILES_LOOK={none:0,standard:1,vivid:2,flat:3,camera:5,shot:6};
 
 /* ================= WebGL2 engine ================= */
 const Eng=(()=>{
@@ -2522,7 +2523,7 @@ uniform sampler2D uSrc,uBS,uBL,uLut;uniform sampler2DArray uMArr;
 uniform vec2 uSrcPx,uOri;uniform float uMaxD;
 uniform vec4 uView,uCrop;uniform float uFlipY,uAng;uniform int uRot;uniform vec2 uFlp;
 uniform vec4 uGeo;uniform float uCA,uLensV;
-uniform int uMode,uClip,uBW,uMN,uMShow,uProf,uMixV;uniform float uBaseEV,uSpotT;
+uniform int uMode,uClip,uBW,uMN,uMShow,uProf,uMixV;uniform float uBaseEV,uSpotT;uniform sampler2D uCamT;uniform mat3 uCamM;uniform vec3 uCamLo,uCamHi;uniform float uCamV;
 uniform vec3 uSur;
 uniform float uTemp,uTint,uExp,uCon,uHi,uSh,uWh,uBl,uTex,uCla,uDeh,uVib,uSat;
 uniform float uHH[8],uHS[8],uHL[8],uBWM[8];
@@ -2548,8 +2549,12 @@ vec3 grade(vec3 w){vec3 c=hsv2rgb(vec3(w.x,1.,1.));return(c-luma(c))*w.y*.34+vec
 float lut1(float x,int ch){vec4 t=textureLod(uLut,vec2(clamp(x,0.,1.)*(511./512.)+.5/512.,.5),0.);return ch==0?t.r:ch==1?t.g:t.b;}
 vec3 shoulder(vec3 x,float k){vec3 t=max(x-k,0.)/(1.-k);return mix(x,k+(1.-k)*(1.-exp(-t)),step(k,x));}
 vec3 shoulderW(vec3 x,float k,float A){vec3 t=max(x-k,0.);return mix(x,k+(A-k)*(1.-exp(-t/(A-k))),step(k,x));}
-vec3 profLin(vec3 l){l*=exp2(uBaseEV);if(uProf==0)return l;if(uProf==5)return shoulderW(l,.4,1.04);if(uProf==4){float n=max(l.r,max(l.g,l.b));if(n<=.72)return l;float t=(n-.72)/.28;return l*((.72+.28*(1.-exp(-t)))/n);}return shoulder(l,uProf==3?.55:.72);}
-vec3 profEnc(vec3 p){if(uProf==0||uProf==4)return p;vec3 x=clamp(p,0.,1.);vec3 sc=x*x*(3.-2.*x)+(p-x);float L=luma(p);
+/* As Shot: this photo's fitted colour matrix, then its fitted tone curve per channel (log2 table over 2^-13..2^1) */
+vec3 camShot(vec3 l){vec3 z=max(uCamM*l,0.);vec3 lz=log2(max(z,vec3(1e-9)));vec3 tc=(clamp((lz+13.)/14.,0.,1.)*255.+.5)/256.;
+ vec3 y=exp2(vec3(texture(uCamT,vec2(tc.r,.5)).r,texture(uCamT,vec2(tc.g,.5)).g,texture(uCamT,vec2(tc.b,.5)).b));
+ y=mix(y,exp2(uCamLo)*z*8192.,step(lz,vec3(-13.)));y=mix(y,exp2(uCamHi+.18*(lz-1.)),step(vec3(1.),lz));return y;}
+vec3 profLin(vec3 l){l*=exp2(uBaseEV);if(uProf==0)return l;if(uProf==6)return camShot(l);if(uProf==5)return shoulderW(l,.4,1.04);if(uProf==4){float n=max(l.r,max(l.g,l.b));if(n<=.72)return l;float t=(n-.72)/.28;return l*((.72+.28*(1.-exp(-t)))/n);}return shoulder(l,uProf==3?.55:.72);}
+vec3 profEnc(vec3 p){if(uProf==0||uProf==4||uProf==6)return p;vec3 x=clamp(p,0.,1.);vec3 sc=x*x*(3.-2.*x)+(p-x);float L=luma(p);
  if(uProf==1){p=mix(p,sc,.2);p=L+(p-L)*1.05;}else if(uProf==2){p=mix(p,sc,.34);L=luma(p);p=L+(p-L)*1.2;}else if(uProf==5){p=mix(p,sc,.55);L=luma(p);p=L+(p-L)*1.08;}else{p=.03+.5+(p-.5)*.82;}return p;}
 
 /* pixel drag: everything past the source line takes the colour of the line (pixel stretch), with optional curve, band and elastic release */
@@ -2639,7 +2644,7 @@ void main(){
  vec3 wb=wbM(eT,eN);lin*=wb;lbl*=wb;
  lin=uCal*lin;lbl=uCal*lbl;
  float ex=exp2(eE);lin*=ex;lbl*=ex;
- vec2 dc=(r-.5)*uOri/uMaxD;float lv=1.+uLensV*dot(dc,dc)*3.2;lin*=lv;lbl*=lv;
+ vec2 dc=(r-.5)*uOri/uMaxD;float lv=1.+(uLensV+uCamV)*dot(dc,dc)*3.2;lin*=lv;lbl*=lv;
  if(uAuxOK.z>0.&&dot(abs(uRl1),vec4(1.))>0.){float dp=texture(uAuxDep,s0).r;float wN=1.-smoothstep(uRl2.x-uRl2.y,uRl2.x+uRl2.y,dp);vec3 rm=exp2(mix(uRl1.z,uRl1.x,wN))*wbM(mix(uRl1.w,uRl1.y,wN),0.);lin*=rm;lbl*=rm;}
  if(uCn1.x>0.||uCn1.z>0.||uCn1.w>0.||uCn2.y>0.||uCn3.x>0.){float be=exp2(uBaseEV);mat3 tw=uCal*mat3(wb.x,0.,0.,0.,wb.y,0.,0.,0.,wb.z)*(ex*lv);float l0=luma(lin)*be;
   if(uCn1.x>0.){vec3 hb=tw*s2l(blurL(s,mix(.002,.018,uCn1.y)*uMaxD));float hl=luma(hb)*be;float he=hl*smoothstep(.3,1.15,hl)*(1.-.92*smoothstep(.18,.75,l0));
@@ -2832,6 +2837,10 @@ function tex(w,h,src,mip,fmt){const t=gl.createTexture();gl.bindTexture(gl.TEXTU
  params(mip);if(mip&&src)gl.generateMipmap(gl.TEXTURE_2D);return t;}
 function target(t,w,h){gl.bindFramebuffer(gl.FRAMEBUFFER,t?fb:null);if(t)gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);gl.viewport(0,0,w,h);}
 function bind(u,t){gl.activeTexture(gl.TEXTURE0+u);gl.bindTexture(gl.TEXTURE_2D,t);}
+let camT=null,camK=null;function camTex(cm){if(!camT){camT=gl.createTexture();gl.activeTexture(gl.TEXTURE12);gl.bindTexture(gl.TEXTURE_2D,camT);
+ for(const[k,v]of[[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]])gl.texParameteri(gl.TEXTURE_2D,k,v);
+ gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,1,1,0,gl.RGBA,gl.FLOAT,new Float32Array(4));}
+ gl.activeTexture(gl.TEXTURE12);gl.bindTexture(gl.TEXTURE_2D,camT);if(cm&&camK!==cm._t){gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,256,1,0,gl.RGBA,gl.FLOAT,cm._t);camK=cm._t;}}
 function unbindAll(){for(let i=0;i<12;i++)bind(i,null);gl.activeTexture(gl.TEXTURE4);gl.bindTexture(gl.TEXTURE_2D_ARRAY,dArr);}
 function blur(src,dst,w,h,dx,dy,sig){target(dst,w,h);const p=P.blur;gl.useProgram(p.p);bind(0,src);gl.uniform1i(U(p,'t'),0);gl.uniform2f(U(p,'dir'),dx/w,dy/h);gl.uniform1f(U(p,'sig'),sig);gl.drawArrays(gl.TRIANGLES,0,3);}
 function tmp(name,w,h){let t=T[name];if(t&&t.w>=w&&t.h>=h)return t;if(t)gl.deleteTexture(t.t);unbindAll();t=T[name]={t:tex(Math.max(w,t?t.w:0),Math.max(h,t?t.h:0)),w:Math.max(w,t?t.w:0),h:Math.max(h,t?t.h:0)};return t;}
@@ -2974,7 +2983,7 @@ function glowMap(S,st,o){const L=Math.max(S.w,S.h),k=Math.min(1,640/L),hw=Math.m
   unbindAll();if(!S.glw||S.glwW!==hw||S.glwH!==hh){if(S.glw)gl.deleteTexture(S.glw);S.glw=tex(hw,hh,null,true,f?'f16':undefined);S.glwW=hw;S.glwH=hh;if(!S.glwDisp){S.glwDisp=1;const d0=S.dispose;S.dispose=()=>{d0&&d0();if(S.glw)gl.deleteTexture(S.glw);S.glw=null;};}}
   const wbv=(T,N)=>{const m=[Math.exp(.42*T+.12*N),Math.exp(-.24*N),Math.exp(-.42*T+.12*N)],l=m[0]*.2126+m[1]*.7152+m[2]*.0722;return m.map(x=>x/l);};
   const wv=wbv(st.temp/100,st.tint/100),c=calMat(st),ex=Math.pow(2,st.exposure),M=new Float32Array(9);for(let col=0;col<3;col++)for(let row=0;row<3;row++)M[col*3+row]=c[col*3+row]*wv[col]*ex;
-  const be=S.rawStyle?2:Math.pow(2,(o.baseEV||0)+(st.profile==='camera'?.35:0)),rng=clamp((+(st.glowRange??35))/100,0,1),sc=f?1:.25;
+  const be=S.rawStyle?2:st.profile==='shot'&&o.cam?Math.pow(2,o.cam.ev||0):Math.pow(2,(o.baseEV||0)+((st.profile==='camera'||st.profile==='shot')?.35:0)),rng=clamp((+(st.glowRange??35))/100,0,1),sc=f?1:.25;
   target(S.glw,hw,hh);const p=P.glowm;gl.useProgram(p.p);bind(0,S.src);gl.uniform1i(U(p,'uSrc'),0);gl.uniformMatrix3fv(U(p,'uTw'),false,M);
   gl.uniform1f(U(p,'uBe'),be);gl.uniform1f(U(p,'uLod'),Math.max(0,Math.log2(L/Math.max(hw,hh))));gl.uniform1f(U(p,'uTh'),.5-.46*rng);gl.uniform1f(U(p,'uTw0'),.2+.3*rng);gl.uniform1f(U(p,'uSc'),sc);
   gl.drawArrays(gl.TRIANGLES,0,3);bind(0,null);gl.bindTexture(gl.TEXTURE_2D,S.glw);gl.generateMipmap(gl.TEXTURE_2D);gl.bindFramebuffer(gl.FRAMEBUFFER,null);S.glwK=1/sc;}
@@ -3017,7 +3026,9 @@ function dev(S,st,o,tgt,w,h,flipY,vis){
   const v=o.view;f4('uView',v[0],v[1],v[2],v[3]);f4('uCrop',st.crop.x,st.crop.y,st.crop.w,st.crop.h);
   f1('uFlipY',flipY?1:0);f1('uAng',st.angle*Math.PI/180);i1('uRot',st.rot);f2('uFlp',st.flipH?1:0,st.flipV?1:0);
   f4('uGeo',st.pv/100,st.ph/100,st.scale/100,st.distortion/100);f1('uCA',st.ca/100);f1('uLensV',st.lensVig/100);
-  i1('uMode',o.mode||0);i1('uMixV',o.mixV??-1);i1('uClip',o.clip||0);i1('uBW',st.bw?1:0);i1('uProf',S.rawStyle&&(st.profile||'none')==='none'?4:PROFILES_LOOK[st.profile]||0);f1('uBaseEV',S.rawStyle?1:(o.baseEV||0)+(st.profile==='camera'?.35:0));f1('uSpotT',o.spotT||.05);
+  i1('uMode',o.mode||0);i1('uMixV',o.mixV??-1);i1('uClip',o.clip||0);i1('uBW',st.bw?1:0);const cmR=st.profile==='shot'&&!S.rawStyle?camReady(o.cam):null,profK=st.profile==='shot'&&!cmR?'camera':st.profile;camTex(cmR);i1('uCamT',12);
+  if(cmR){gl.uniformMatrix3fv(U(p,'uCamM'),false,cmR._m);f3('uCamLo',cmR._lo[0],cmR._lo[1],cmR._lo[2]);f3('uCamHi',cmR._hi[0],cmR._hi[1],cmR._hi[2]);}f1('uCamV',cmR?cmR.vig||0:0);
+  i1('uProf',cmR?6:S.rawStyle&&(profK||'none')==='none'?4:PROFILES_LOOK[profK]||0);f1('uBaseEV',cmR?0:S.rawStyle?1:(o.baseEV||0)+(profK==='camera'?.35:0));f1('uSpotT',o.spotT||.05);
   const su=o.sur||[.12,.12,.125];f3('uSur',su[0],su[1],su[2]);
   f1('uTemp',st.temp/100);f1('uTint',st.tint/100);f1('uExp',st.exposure);f1('uCon',st.contrast/100);f1('uHi',st.highlights/100);f1('uSh',st.shadows/100);
   f1('uWh',st.whites/100);f1('uBl',st.blacks/100);f1('uTex',st.texture/100);f1('uCla',st.clarity/100);f1('uDeh',st.dehaze/100);f1('uVib',st.vibrance/100);f1('uSat',st.saturation/100);
@@ -3485,7 +3496,7 @@ async function decode(p,lim,opt={}){if(p.lazy)await Store.ensure(p);opt=Object.a
  const S=Eng.source(src,w,h,Math.max(p.W,p.H),opt);if(cl)cl.close();return S;}
 const PREV=3200;
 function downRGBA(a,sw,sh,dw,dh){const o=new Uint8ClampedArray(dw*dh*4),kx=sw/dw,ky=sh/dh;for(let y=0;y<dh;y++)for(let x=0;x<dw;x++){const sx=Math.min(sw-1,Math.floor((x+.5)*kx)),sy=Math.min(sh-1,Math.floor((y+.5)*ky)),i=(sy*sw+sx)*4,j=(y*dw+x)*4;o[j]=a[i];o[j+1]=a[i+1];o[j+2]=a[i+2];o[j+3]=255;}return o;}
-function analysisPx(p,S){const[RW,RH]=rasterDims(p);const st=clone(DEF);st.profile=p.st.profile;p.mpx=Eng.read(S,st,{view:[0,0,1,1],baseEV:p.baseEV||0},RW,RH);
+function analysisPx(p,S){const[RW,RH]=rasterDims(p);const st=clone(DEF);st.profile=p.st.profile;p.mpx=Eng.read(S,st,{view:[0,0,1,1],baseEV:p.baseEV||0,cam:p.cam},RW,RH);
  p._an=p._lab=p._guide=null;if(p.isRaw){p.px=downRGBA(p.mpx,RW,RH,p.small.width,p.small.height);}}
 let openTok=0;
 async function openPhoto(p){
@@ -3527,7 +3538,7 @@ function draw(){rq=0;const p=A.cur;if(!p||!A.S||A.module!=='develop'||!viewer.cl
  if(glc.width!==bw||glc.height!==bh){glc.width=bw;glc.height=bh;}
  const q0=scrQ(x0,y0),q1=scrQ(x1,y1),view=[q0[0],q0[1],q1[0]-q0[0],q1[1]-q0[1]];
  const st=effective(previewSt());if(ensureRasters(p,st)){}const cpw=bw*st.crop.w/view[2],cph=bh*st.crop.h/view[3];
- const o={w:bw,h:bh,view,flipY:1,sur:hexRGB(A.sur),vis:visParams(),glShow:A.glShow?1:0,mixV:A.mixV??-1,baseEV:p.baseEV||0,cropPx:[cpw,cph],layers:layerRenders(st,cpw,cph)};
+ const o={w:bw,h:bh,view,flipY:1,sur:hexRGB(A.sur),vis:visParams(),glShow:A.glShow?1:0,mixV:A.mixV??-1,baseEV:p.baseEV||0,cam:p.cam,cropPx:[cpw,cph],layers:layerRenders(st,cpw,cph)};
  if(A.before===2&&A.tool!=='crop'){if(bef.width!==bw||bef.height!==bh){bef.width=bw;bef.height=bh;}Eng.render(A.S,st,Object.assign({},o,{mode:1,layers:null}));bctx.drawImage(glc,0,0);bef.hidden=false;const cut=clamp(L.vw*A.split-x0,0,cw);bef.style.clipPath=`inset(0 ${cw-cut}px 0 0)`;}else bef.hidden=true;
  Eng.render(A.S,st,Object.assign({},o,{mode:A.showDepth&&A.before!==1?3:A.tool==='retouch'&&A.rt.mode==='spots'&&A.rt.visSpots?2:A.before===1?1:0,spotT:(.09-.065*A.rt.sens/100)*.7,clip:A.altClip||(A.clip?1:0),mshow:A.tool==='mask'&&(A.maskOv||A.maskDrag)?A.selMask:-1,clipPat:VIS.clipPat,ovc:OVC[VIS.ov]||OVC.red,ovPat:{stripes:1,mask:2,black:3,onwhite:4,bw:5,outline:6}[VIS.ov]||0,ovA:VIS.ovA??.55}));
  drawOverlay();updHud();updNavBox();schedHist();
@@ -3822,7 +3833,7 @@ function variationsDlg(){if(!A.cur)return;const p=A.cur;const d=modal('Explore v
  const draw=async()=>{const pool=VARS.slice().sort(()=>Math.random()-.5).slice(0,8);const base=fillSt(clone(p.st));cur=pool.map(([n,f])=>{const s=clone(base);f(s);return{n,s:clampToSliders(s)};});
   G.innerHTML=cur.map((v,i)=>`<button class="vti" data-i="${i}"><canvas></canvas><span>${esc(v.n)}</span></button>`).join('');
   const[Wo,Ho]=oriWH(p,base),cw=base.crop.w*Wo,ch=base.crop.h*Ho,k=220/Math.max(cw,ch),w=Math.max(8,Math.round(cw*k)),h=Math.max(8,Math.round(ch*k));
-  for(let i=0;i<cur.length;i++){if(!d.m.isConnected)return;const st=effective(cur[i].s);ensureRasters(p,st);const px=Eng.read(tsrc(p),st,{view:[st.crop.x,st.crop.y,st.crop.w,st.crop.h],baseEV:p.baseEV||0,cropPx:[w,h],layers:layerRenders(st,w,h)},w,h);
+  for(let i=0;i<cur.length;i++){if(!d.m.isConnected)return;const st=effective(cur[i].s);ensureRasters(p,st);const px=Eng.read(tsrc(p),st,{view:[st.crop.x,st.crop.y,st.crop.w,st.crop.h],baseEV:p.baseEV||0,cam:p.cam,cropPx:[w,h],layers:layerRenders(st,w,h)},w,h);
    const cv=G.querySelector(`[data-i="${i}"] canvas`);if(!cv)return;cv.width=w;cv.height=h;cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.buffer),w,h),0,0);if(i%2)await yieldUI();}};
  G.onclick=e=>{const b=e.target.closest('.vti');if(!b)return;const v=cur[+b.dataset.i];p.st=clone(v.s);commit('Variation: '+v.n);afterState();draw();};
  $('[data-sh]',d.m).onclick=draw;$('[data-c]',d.m).onclick=d.close;draw();}
@@ -4323,7 +4334,7 @@ const dblCache=new Map();let dblBusy=false;
 function dblEnsure(p,st){const d=st.dbl;if(!d||d.pid==null)return false;const ph=A.photos.find(x=>x.id===+d.pid);if(!ph||ph===p)return false;const key=ph.id+'|'+JSON.stringify(ph.st);
  const c=dblCache.get(key);if(c){tagSt(st,'_dbl',c);return false;}if(!dblBusy){dblBusy=true;buildDbl(ph,key).finally(()=>{dblBusy=false;requestRender();schedThumb();});}return true;}
 async function buildDbl(ph,key){try{if(ph.lazy)await Store.ensure(ph);const lim=Math.min(1600,Eng.maxTex),S=ph.raw16?rawSource(ph.raw16,lim,Math.max(ph.W,ph.H)):await decode(ph,lim),st=effective(ph.st),[Wo,Ho]=oriWH(ph,st),cw=st.crop.w*Wo,ch=st.crop.h*Ho,k=Math.min(1,lim/Math.max(cw,ch)),w=Math.round(cw*k),h=Math.round(ch*k);
-  const px=Eng.read(S,st,{view:[st.crop.x,st.crop.y,st.crop.w,st.crop.h],baseEV:ph.baseEV||0,cropPx:[w,h]},w,h);S.dispose();const cv=el('canvas');cv.width=w;cv.height=h;cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.buffer),w,h),0,0);
+  const px=Eng.read(S,st,{view:[st.crop.x,st.crop.y,st.crop.w,st.crop.h],baseEV:ph.baseEV||0,cam:ph.cam,cropPx:[w,h]},w,h);S.dispose();const cv=el('canvas');cv.width=w;cv.height=h;cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.buffer),w,h),0,0);
   for(const v of dblCache.values())Eng.del(v.tex);dblCache.clear();dblCache.set(key,{tex:Eng.texCanvas(cv,true),ar:w/h});}catch(e){console.error(e);toast('Could not load that photo for the double exposure');}}
 function ensureRasters(p,st){let busy=false;tagSt(st,'_pid',p.id);if(!p.mpx)return false;busy=dblEnsure(p,st)||busy;busy=auxEnsure(p,st)||busy;const[RW,RH]=rasterDims(p);
  for(const m of st.masks||[])for(const c of m.comps){if(!RASTER_T.includes(c.type))continue;const r=Eng.R.get(c.id);
@@ -4431,7 +4442,7 @@ async function harmonise(strength=1){const p=A.cur;if(!p||!A.S)return;const st=p
  $('#spin').hidden=false;await new Promise(r=>setTimeout(r,30));
  try{
  const S=A.S,k=Math.min(1,320/Math.max(S.w,S.h)),w=Math.max(16,Math.round(S.w*k)),h=Math.max(16,Math.round(S.h*k)),n=w*h,str=clamp(strength,.2,1.5);
- const st2=Object.assign(clone(effective(st)),HGEO,{crop:{x:0,y:0,w:1,h:1}}),o={view:[0,0,1,1],baseEV:p.baseEV||0};
+ const st2=Object.assign(clone(effective(st)),HGEO,{crop:{x:0,y:0,w:1,h:1}}),o={view:[0,0,1,1],baseEV:p.baseEV||0,cam:p.cam};
  const lab=px=>{const r=new Float32Array(n*3);for(let i=0;i<n;i++){const q=okLab(px[i*4],px[i*4+1],px[i*4+2]);r[i*3]=q[0];r[i*3+1]=q[1]*1.6;r[i*3+2]=q[2]*1.6;}return r;};
  /* the seams are judged without any earlier harmonising, so pressing it again never stacks up */
  const st3=clone(st2);for(const mm of st3.masks)if(mm.ref)mm.ref.seam=0;
@@ -4471,7 +4482,7 @@ async function matchLight(){const p=A.cur;if(!p||!A.S)return;const st=p.st,act=s
  if(ensureRasters(p,st)||smartBusy)await new Promise(r=>{const w=()=>(!smartBusy&&!ensureRasters(p,st))?r():setTimeout(w,200);w();});
  $('#spin').hidden=false;await new Promise(r=>setTimeout(r,30));
  try{const S=A.S,k=Math.min(1,320/Math.max(S.w,S.h)),w=Math.max(16,Math.round(S.w*k)),h=Math.max(16,Math.round(S.h*k)),n=w*h;
-  const st2=Object.assign(clone(effective(st)),HGEO,{crop:{x:0,y:0,w:1,h:1}}),o={view:[0,0,1,1],baseEV:p.baseEV||0};
+  const st2=Object.assign(clone(effective(st)),HGEO,{crop:{x:0,y:0,w:1,h:1}}),o={view:[0,0,1,1],baseEV:p.baseEV||0,cam:p.cam};
   const lab=px=>{const r=new Float32Array(n*3);for(let i=0;i<n;i++){const q=okLab(px[i*4],px[i*4+1],px[i*4+2]);r[i*3]=q[0];r[i*3+1]=q[1]*1.6;r[i*3+2]=q[2]*1.6;}return r;};
   const MS=Eng.readMasks(S,st2,w,h),LF=lab(Eng.read(S,st2,o,w,h));
   const castOf=(Lx,q)=>{const M=MS[q];let a=0,b=0,c=0,l2=0;for(let i=0;i<n;i++){const v=M[i];if(v<.55)continue;const l=Lx[i*3];if(l<.18||l>.93)continue;a+=Lx[i*3+1]*v;b+=Lx[i*3+2]*v;c+=v;l2+=l*v;}return c>20?[a/c,b/c,c,l2/c]:null;};
@@ -4991,7 +5002,7 @@ function addLayer(kind,extra){const st=A.cur.st,base={id:uidc(),kind,on:true,op:
  st.layers.push(L);A.lsel=st.layers.length-1;commit('Add '+L.name.toLowerCase());renderLayers();syncAll();requestRender();return L;}
 async function placePhoto(pid){const ph=A.photos.find(x=>x.id===+pid);if(!ph)return;$('#spin').hidden=false;
  try{const lim=Math.min(1800,Eng.maxTex);const S=ph.raw16?rawSource(ph.raw16,lim,Math.max(ph.W,ph.H)):await decode(ph,lim);const st=effective(ph.st),[Wo,Ho]=oriWH(ph,st),cw=st.crop.w*Wo,ch=st.crop.h*Ho,k=Math.min(1,lim/Math.max(cw,ch)),w=Math.round(cw*k),h=Math.round(ch*k);
-  ensureRasters(ph,st);const px=Eng.read(S,st,{view:[st.crop.x,st.crop.y,st.crop.w,st.crop.h],baseEV:ph.baseEV||0,layers:layerRenders(st,w,h),cropPx:[w,h]},w,h);S.dispose();
+  ensureRasters(ph,st);const px=Eng.read(S,st,{view:[st.crop.x,st.crop.y,st.crop.w,st.crop.h],baseEV:ph.baseEV||0,cam:ph.cam,layers:layerRenders(st,w,h),cropPx:[w,h]},w,h);S.dispose();
   const cv=el('canvas');cv.width=w;cv.height=h;cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.buffer),w,h),0,0);
   const L=addLayer('image',{name:ph.name.replace(/\.[^.]+$/,'')});L.imgKey='layer:'+L.id;layTex.set('img:'+L.id,{tex:Eng.texCanvas(cv,true),w,h,used:Date.now(),cv});Store.saveLayer(L,cv);requestRender();schedThumb();}
  catch(e){console.error(e);toast('Could not place that photo');}finally{$('#spin').hidden=true;}}
@@ -5114,6 +5125,104 @@ function rawCanvas(r,maxE){const k=Math.min(1,maxE/Math.max(r.w,r.h)),w=Math.max
   const g=cv.getContext('2d'),id=g.createImageData(w,h);rawFiller(r,w,h,false)(0,h,id.data);g.putImageData(id,0,0);return cv;}
 function rawBaseEV(r){const d=r.data,c=r.colors||3,step=Math.max(1,Math.floor(d.length/c/40000)),v=[];for(let i=0;i<d.length;i+=c*step)v.push(.2126*d[i]+.7152*d[i+1]+.0722*d[i+2]);
   v.sort((a,b)=>a-b);const med=Math.max(v[v.length>>1]/65535,1e-4);return Math.round(clamp(Math.log2(.12/med),-1,2.5)*100)/100;}
+/* ================= As Shot: match each RAW to its camera's own rendering =================
+   Every RAW carries the JPEG the camera made from it (picture style, white balance, contrast, colour). At import we
+   read that JPEG, fit a 3x3 colour matrix plus a tone curve per channel that turn the linear sensor data into it,
+   and keep the fit with the photo. The "As Shot" profile applies that fit, so a RAW opens looking the way it did on
+   the camera, and every slider still works on the full 16-bit data underneath. No usable JPEG: a generic camera curve. */
+const CAM_LO=-13,CAM_HI=1,CAM_NB=48,CAM_K=Array.from({length:CAM_NB},(_,i)=>CAM_LO+(CAM_HI-CAM_LO)*i/(CAM_NB-1));
+const CAM_GEN=[-13.289,-12.917,-12.545,-12.173,-11.801,-11.43,-11.063,-10.697,-10.331,-9.967,-9.595,-9.219,-8.867,-8.548,-8.253,-7.967,-7.654,-7.229,-6.678,-6.085,-5.502,-4.972,-4.483,-4.01,-3.548,-3.098,-2.685,-2.263,-1.831,-1.464,-1.176,-0.94,-0.74,-0.577,-0.452,-0.357,-0.279,-0.212,-0.153,-0.105,-0.065,-0.035,-0.015,0.001,0.027,0.073,0.126,0.18];
+function camGeneric(){const s=1.2,L=[.2126,.7152,.0722],M=[];for(let r=0;r<3;r++)for(let c=0;c<3;c++)M.push((r===c?s:0)+(1-s)*L[c]);
+ return camPack({M,k:[CAM_GEN,CAM_GEN,CAM_GEN],src:'generic',err:null});}
+/* monotone cubic through (xk,yk), evaluated at x */
+function camPchip(xk,yk,x){const n=xk.length;let i=0;if(x<=xk[0])i=0;else if(x>=xk[n-1])i=n-2;else{let a=0,b=n-1;while(b-a>1){const m=(a+b)>>1;if(xk[m]<=x)a=m;else b=m;}i=a;}
+ const sl=j=>(yk[j+1]-yk[j])/(xk[j+1]-xk[j]);const tan=j=>{if(j===0)return sl(0);if(j===n-1)return sl(n-2);const d0=sl(j-1),d1=sl(j);if(d0*d1<=0)return 0;const h0=xk[j]-xk[j-1],h1=xk[j+1]-xk[j];return 3*(h0+h1)/((2*h1+h0)/d0+(h1+2*h0)/d1);};
+ const h=xk[i+1]-xk[i],t=(x-xk[i])/h,t2=t*t,t3=t2*t;return(2*t3-3*t2+1)*yk[i]+(t3-2*t2+t)*h*tan(i)+(-2*t3+3*t2)*yk[i+1]+(t3-t2)*h*tan(i+1);}
+const camMed=a=>{a.sort((p,q)=>p-q);const n=a.length;return n%2?a[n>>1]:(a[n/2-1]+a[n/2])/2;};
+/* tone curve z->y (both linear) as log2 knots at CAM_K, monotone, with gentle ends */
+function camCurve(z,y,n,ch){const NB=CAM_NB,bins=Array.from({length:NB},()=>[]),sc=(NB-1)/(CAM_HI-CAM_LO);
+ for(let i=0;i<n;i++){const zi=ch<0?(.2126*z[i*3]+.7152*z[i*3+1]+.0722*z[i*3+2]):z[i*3+ch],yi=ch<0?(.2126*y[i*3]+.7152*y[i*3+1]+.0722*y[i*3+2]):y[i*3+ch];
+  const b=Math.floor((Math.log2(Math.max(zi,1.5e-5))-CAM_LO)*sc+.5);if(b>=0&&b<NB)bins[b].push(Math.log2(Math.max(yi,1.5e-5)));}
+ const val=new Array(NB).fill(NaN),ok=new Array(NB).fill(false),top=Math.log2(.985);
+ for(let b=0;b<NB;b++)if(bins[b].length>=12){val[b]=camMed(bins[b]);ok[b]=val[b]<top;}
+ const idx=[];for(let b=0;b<NB;b++)if(ok[b])idx.push(b);if(idx.length<4)return null;
+ const b0=idx[0],b1=idx[idx.length-1],v=new Array(NB);
+ for(let b=0;b<NB;b++){if(b<=b0)v[b]=val[b0];else if(b>=b1)v[b]=val[b1];else{let j=0;while(idx[j+1]<b)j++;const a=idx[j],c=idx[j+1];v[b]=val[a]+(val[c]-val[a])*(b-a)/(c-a);}}
+ for(let b=1;b<NB;b++)v[b]=Math.max(v[b],v[b-1]);
+ const bb=Math.min(b0+3,b1),g=clamp((v[bb]-v[b0])/Math.max(CAM_K[bb]-CAM_K[b0],1e-3),1,2.4);
+ for(let b=b0-1;b>=0;b--)v[b]=v[b+1]-g*(CAM_K[b+1]-CAM_K[b]);
+ const t0=v[b1];for(let b=b1+1;b<NB;b++){if(CAM_K[b]<=0){const t=(CAM_K[b]-CAM_K[b1])/Math.max(-CAM_K[b1],1e-3);v[b]=t0+(0-t0)*(1-(1-t)*(1-t));}else v[b]=.18*CAM_K[b];}
+ for(let b=1;b<NB;b++)v[b]=Math.max(v[b],v[b-1]);
+ const s=v.slice();for(let b=1;b<NB-1;b++)s[b]=(v[b-1]+2*v[b]+v[b+1])/4;for(let b=1;b<NB;b++)s[b]=Math.max(s[b],s[b-1]);return s;}
+/* linear target from a channel's curve (inverse, by a dense table) */
+function camInv(k){const xs=[],ys=[];for(let i=0;i<=1200;i++){const u=CAM_LO+(CAM_HI-CAM_LO)*i/1200;xs.push(u);ys.push(camPchip(CAM_K,k,u));}
+ return ly=>{if(ly<=ys[0])return xs[0];if(ly>=ys[1200])return xs[1200];let a=0,b=1200;while(b-a>1){const m=(a+b)>>1;if(ys[m]<=ly)a=m;else b=m;}const d=ys[b]-ys[a];return xs[a]+(d>0?(ly-ys[a])/d:0)*(xs[b]-xs[a]);};}
+function camApply1(k,z){const lz=Math.log2(Math.max(z,1e-9));if(lz<CAM_LO)return Math.pow(2,k[0])*Math.max(z,0)/Math.pow(2,CAM_LO);if(lz>CAM_HI)return Math.pow(2,k[CAM_NB-1]+.18*(lz-CAM_HI));return Math.pow(2,camPchip(CAM_K,k,lz));}
+/* fit: x raw linear, y camera JPEG linear (n pixels, rgb interleaved, fw x fh) */
+function camCore(x,y,n,good){let M=[1,0,0,0,1,0,0,0,1],ks=null,L=null;const z=new Float32Array(n*3);
+ for(let it=0;it<4;it++){
+  for(let i=0;i<n;i++){const a=i*3;for(let r=0;r<3;r++)z[a+r]=Math.max(M[r*3]*x[a]+M[r*3+1]*x[a+1]+M[r*3+2]*x[a+2],1e-7);}
+  L=camCurve(z,y,n,-1);if(!L)return null;ks=[0,1,2].map(c=>camCurve(z,y,n,c)||L);if(it===3)break;
+  const inv=ks.map(camInv),Mn=[0,0,0,0,0,0,0,0,0];
+  for(let c=0;c<3;c++){const o=[0,1,2].filter(j=>j!==c);let a11=0,a12=0,a22=0,b1=0,b2=0;
+   for(let i=0;i<n;i++){if(!good[i])continue;const a=i*3,zs=[0,1,2].map(q=>Math.pow(2,inv[q](Math.log2(Math.max(y[a+q],1.5e-5)))));if(Math.min(zs[0],zs[1],zs[2])<Math.pow(2,-12))continue;
+    const w=1/Math.max((zs[0]+zs[1]+zs[2])/3,1e-4),p1=(x[a+o[0]]-x[a+c])*w,p2=(x[a+o[1]]-x[a+c])*w,t=(zs[c]-x[a+c])*w;a11+=p1*p1;a12+=p1*p2;a22+=p2*p2;b1+=p1*t;b2+=p2*t;}
+   const lam=(a11+a22)*.002+1e-9;a11+=lam;a22+=lam;const det=a11*a22-a12*a12;let s1=0,s2=0;if(Math.abs(det)>1e-12){s1=(b1*a22-b2*a12)/det;s2=(a11*b2-a12*b1)/det;}
+   s1=clamp(s1,-.6,.6);s2=clamp(s2,-.6,.6);Mn[c*3+o[0]]=s1;Mn[c*3+o[1]]=s2;Mn[c*3+c]=1-s1-s2;}
+  M=M.map((v,i)=>.5*v+.5*Mn[i]);}
+ return{M,k:ks,L};}
+function camErr(f,x,y,n){let se=0,cnt=0;const M=f.M;for(let i=0;i<n;i++){const a=i*3;for(let r=0;r<3;r++){const zz=Math.max(M[r*3]*x[a]+M[r*3+1]*x[a+1]+M[r*3+2]*x[a+2],0),p=l2s(Math.min(camApply1(f.k[r],zz),1)),q=l2s(Math.min(y[a+r],1));se+=(p-q)*(p-q);cnt++;}}return Math.sqrt(se/cnt)*255;}
+function camFit(x,y,n,fw,fh){const good=new Uint8Array(n);for(let i=0;i<n;i++){const a=i*3,ymx=Math.max(y[a],y[a+1],y[a+2]),ymn=Math.min(y[a],y[a+1],y[a+2]),xmx=Math.max(x[a],x[a+1],x[a+2]);good[i]=ymx<.97&&ymn>.0015&&xmx<.98?1:0;}
+ const f0=camCore(x,y,n,good);if(!f0)return null;f0.vig=0;f0.err=camErr(f0,x,y,n);if(!fw||!fh)return f0;
+ /* the camera corrects lens vignetting in its JPEG: measure how much brighter it gets toward the corners */
+ const inv=camInv(f0.L),mx=Math.max(fw,fh),d2=new Float32Array(n),ks=[],ds=[];let dmax=0;
+ for(let j=0;j<fh;j++)for(let i=0;i<fw;i++){const q=j*fw+i,dx=((i+.5)/fw-.5)*fw/mx,dy=((j+.5)/fh-.5)*fh/mx;d2[q]=(dx*dx+dy*dy)*3.2;dmax=Math.max(dmax,d2[q]);}
+ for(let i=0;i<n;i++){const a=i*3,ly=.2126*y[a]+.7152*y[a+1]+.0722*y[a+2],M=f0.M;if(!(ly>.01&&ly<.8))continue;
+  const zm=.2126*(M[0]*x[a]+M[1]*x[a+1]+M[2]*x[a+2])+.7152*(M[3]*x[a]+M[4]*x[a+1]+M[5]*x[a+2])+.0722*(M[6]*x[a]+M[7]*x[a+1]+M[8]*x[a+2]);if(!(zm>Math.pow(2,-11)))continue;
+  ks.push(Math.pow(2,inv(Math.log2(ly)))/zm);ds.push(d2[i]);}
+ const B=8,pts=[];for(let b=0;b<B;b++){const lo=dmax*b/B,hi=dmax*(b+1)/B,kk=[],dd=[];for(let i=0;i<ks.length;i++)if(ds[i]>=lo&&ds[i]<hi){kk.push(ks[i]);dd.push(ds[i]);}if(kk.length>30)pts.push([camMed(dd),camMed(kk)]);}
+ if(pts.length<4)return f0;const k0=pts[0][1];let sx=0,sy=0,sxx=0,sxy=0;for(const[d,k]of pts){const v=k/k0-1;sx+=d;sy+=v;sxx+=d*d;sxy+=d*v;}
+ const m=pts.length,a=clamp((m*sxy-sx*sy)/Math.max(m*sxx-sx*sx,1e-9),0,1.2);if(a<.02)return f0;
+ const xg=new Float32Array(n*3);for(let i=0;i<n;i++){const g=1+a*d2[i];xg[i*3]=x[i*3]*g;xg[i*3+1]=x[i*3+1]*g;xg[i*3+2]=x[i*3+2]*g;}
+ const f1=camCore(xg,y,n,good);if(!f1)return f0;f1.vig=a;f1.err=camErr(f1,xg,y,n);return f1.err<f0.err?f1:f0;}
+/* round for storage and build what the renderer needs */
+function camPack(c){const r4=v=>Math.round(v*1e4)/1e4,o={v:1,src:c.src,err:c.err==null?null:Math.round(c.err*10)/10,vig:Math.round((c.vig||0)*1000)/1000,M:c.M.map(r4),k:c.k.map(a=>a.map(r4))};
+ const kg=o.k[1];let lo=CAM_LO,hi=CAM_HI;for(let i=0;i<40;i++){const m=(lo+hi)/2;if(camPchip(CAM_K,kg,m)<Math.log2(.18))lo=m;else hi=m;}o.ev=Math.round((Math.log2(.18)-lo)*100)/100;return o;}
+function camReady(o){if(!o||!o.k||o.k.length!==3)return null;if(o._t)return o;
+ const T=new Float32Array(256*4);for(let i=0;i<256;i++){const u=CAM_LO+(CAM_HI-CAM_LO)*i/255;for(let c=0;c<3;c++)T[i*4+c]=camPchip(CAM_K,o.k[c],u);T[i*4+3]=1;}
+ Object.defineProperty(o,'_t',{value:T,enumerable:false});Object.defineProperty(o,'_m',{value:new Float32Array([o.M[0],o.M[3],o.M[6],o.M[1],o.M[4],o.M[7],o.M[2],o.M[5],o.M[8]]),enumerable:false});
+ Object.defineProperty(o,'_lo',{value:[o.k[0][0],o.k[1][0],o.k[2][0]],enumerable:false});Object.defineProperty(o,'_hi',{value:[o.k[0][CAM_NB-1],o.k[1][CAM_NB-1],o.k[2][CAM_NB-1]],enumerable:false});return o;}
+/* ---- find the camera's JPEG inside a RAW file ---- */
+function camJpegSpans(buf){const u8=new Uint8Array(buf),n=u8.length,dv=new DataView(buf),spans=[];const add=(o,l)=>{if(o>0&&l>1024&&o+l<=n&&u8[o]===0xFF&&u8[o+1]===0xD8)spans.push([o,l]);};
+ /* TIFF-based: CR2, NEF, ARW, DNG, PEF, ORF, RW2, SRW, ERF, 3FR, IIQ … */
+ try{const bo=dv.getUint16(0);if(bo===0x4949||bo===0x4D4D){const le=bo===0x4949,seen=new Set(),q=[dv.getUint32(4,le)];let guard=0;
+  while(q.length&&guard++<64){const off=q.shift();if(!off||off+2>n||seen.has(off))continue;seen.add(off);const cnt=dv.getUint16(off,le);if(cnt>600)continue;const tg={};
+   for(let i=0;i<cnt;i++){const e=off+2+i*12;if(e+12>n)break;const t=dv.getUint16(e,le),ty=dv.getUint16(e+2,le),c=dv.getUint32(e+4,le);let v=ty===3?dv.getUint16(e+8,le):dv.getUint32(e+8,le);
+    if((t===0x14A||t===0x111||t===0x117)&&c>1&&ty===4){const p=dv.getUint32(e+8,le),arr=[];for(let j=0;j<Math.min(c,16);j++)if(p+j*4+4<=n)arr.push(dv.getUint32(p+j*4,le));tg[t]=arr;continue;}tg[t]=[v];}
+   if(tg[0x201]&&tg[0x202])add(tg[0x201][0],tg[0x202][0]);
+   if(tg[0x111]&&tg[0x117]&&tg[0x111].length===1)add(tg[0x111][0],tg[0x117][0]);
+   if(tg[0x14A])for(const s of tg[0x14A])q.push(s);if(tg[0x8769])q.push(tg[0x8769][0]);
+   const nx=off+2+cnt*12;if(nx+4<=n)q.push(dv.getUint32(nx,le));}}}catch(e){}
+ /* Fujifilm RAF: JPEG offset and length in the header */
+ try{if(n>100&&String.fromCharCode(...u8.subarray(0,15))==='FUJIFILMCCD-RAW')add(dv.getUint32(84),dv.getUint32(88));}catch(e){}
+ /* anything else (CR3 and friends): scan for JPEG start markers */
+ if(!spans.length){const st=[];for(let i=0;i<n-4&&st.length<40;i++)if(u8[i]===0xFF&&u8[i+1]===0xD8&&u8[i+2]===0xFF&&(u8[i+3]===0xDB||u8[i+3]===0xE0||u8[i+3]===0xE1||u8[i+3]===0xC4||u8[i+3]===0xC0))st.push(i);
+  for(let j=0;j<st.length;j++)add(st[j],(j+1<st.length?st[j+1]:n)-st[j]);}
+ return spans.sort((a,b)=>b[1]-a[1]).slice(0,6);}
+/* raw linear and camera JPEG, both at fw x fh, as Float32 linear rgb */
+async function camSamples(file,r,fw,fh){const buf=await file.arrayBuffer(),spans=camJpegSpans(buf),ra=r.w/r.h;let best=null;
+ for(const[o,l]of spans){let bm=null;try{bm=await createImageBitmap(new Blob([new Uint8Array(buf,o,l)],{type:'image/jpeg'}),{imageOrientation:'none'});}catch(e){try{bm=await createImageBitmap(new Blob([new Uint8Array(buf,o,l)],{type:'image/jpeg'}));}catch(e2){continue;}}
+  const ja=bm.width/bm.height;if(Math.abs(ja/ra-1)<.03&&bm.width>=200&&(!best||bm.width>best.width)){if(best)best.close();best=bm;}else bm.close();}
+ if(!best)return null;const cv=el('canvas');cv.width=fw;cv.height=fh;const g=cv.getContext('2d',{willReadFrequently:true});g.imageSmoothingQuality='high';g.drawImage(best,0,0,fw,fh);best.close();
+ const jd=g.getImageData(0,0,fw,fh).data,n=fw*fh,y=new Float32Array(n*3),x=new Float32Array(n*3),c=r.colors||3,d=r.data,kx=r.w/fw,ky=r.h/fh;
+ for(let i=0;i<n;i++){for(let q=0;q<3;q++){const v=jd[i*4+q]/255;y[i*3+q]=v<=.04045?v/12.92:Math.pow((v+.055)/1.055,2.4);}}
+ for(let yy=0;yy<fh;yy++){const y0=Math.floor(yy*ky),y1=Math.max(y0+1,Math.floor((yy+1)*ky));for(let xx=0;xx<fw;xx++){const x0=Math.floor(xx*kx),x1=Math.max(x0+1,Math.floor((xx+1)*kx));let R=0,G=0,B=0,m=0;
+  for(let sy=y0;sy<y1&&sy<r.h;sy++)for(let sx=x0;sx<x1&&sx<r.w;sx++){const j=(sy*r.w+sx)*c;R+=d[j];G+=d[j+1];B+=d[j+2];m++;}const i=(yy*fw+xx)*3;x[i]=R/m/65535;x[i+1]=G/m/65535;x[i+2]=B/m/65535;}}
+ return{x,y,n};}
+async function camMatch(file,r){try{const fw=r.w>=r.h?240:160,fh=r.w>=r.h?160:240,s=await camSamples(file,r,fw,fh);if(!s)return camGeneric();
+  const f=camFit(s.x,s.y,s.n,fw,fh);if(!f||!(f.err<14))return camGeneric();return camPack(Object.assign(f,{src:'camera'}));}
+ catch(e){console.warn('As Shot match failed',e);return camGeneric();}}
+
 async function importRaw(f){const t0=performance.now();let stage=null;const tt=toast(`Developing ${f.name}…`,60000);
   const r=await decodeRaw(f,true,s=>{stage=s;tt.textContent=`${f.name}: ${s.toLowerCase()}…`;});
   const[W,H]=rawDims(r);
@@ -5123,7 +5232,7 @@ async function importRaw(f){const t0=performance.now();let stage=null;const tt=t
   if(exif.make&&exif.model&&exif.model.toLowerCase().startsWith(exif.make.toLowerCase()))exif.make='';
   const p=newPhoto({name:f.name,W,H,img:small,blob:f,exif});
   p.raw16={w:r.w,h:r.h,data:r.data,colors:r.colors};p.isRaw=true;p.baseEV=rawBaseEV(r);p.mired=rawMired(m);
-  p.st.profile='camera';p.st.rot={6:1,8:3,3:2,5:1,7:3}[r.orient]||0;if(r.orient===2||r.orient===5)p.st.flipH=true;if(r.orient===4||r.orient===7)p.st.flipV=true;
+  tt.textContent=`${f.name}: matching your camera…`;p.cam=await camMatch(f,r);p.st.profile='shot';p.st.rot={6:1,8:3,3:2,5:1,7:3}[r.orient]||0;if(r.orient===2||r.orient===5)p.st.flipH=true;if(r.orient===4||r.orient===7)p.st.flipV=true;
   p.hist=[{l:'Import RAW',s:JSON.stringify(p.st),t:Date.now()}];
   tt.remove();toast(`${f.name} · ${Math.round(W*H/1e6)} MP RAW ready in ${((performance.now()-t0)/1000).toFixed(1)} s`,2600);return p;}
 
@@ -5270,14 +5379,14 @@ function buildEdit(){const P=$('#pEdit');
  P.append(buildSummary());
  P.append(section('Basic','basic',b=>{
   b.append(seg([['0','Color'],['1','Black & White']],()=>A.cur.st.bw?'1':'0',v=>{A.cur.st.bw=v==='1';commit(A.cur.st.bw?'Treatment: Black & White':'Treatment: Color');syncAll();requestRender();}));
-  const pr=el('div','sub');pr.innerHTML=`<span style="flex:1">Profile</span><select class="sel" id="profSel" aria-label="Profile"><option value="none">Camera neutral</option><option value="camera">Camera Match</option><option value="standard">Emulsion Standard</option><option value="vivid">Vivid</option><option value="flat">Flat (for grading)</option></select>`;b.append(pr);
+  const pr=el('div','sub');pr.innerHTML=`<span style="flex:1">Profile</span><select class="sel" id="profSel" aria-label="Profile"><option value="shot">As Shot (your camera)</option><option value="none">Camera neutral</option><option value="camera">Camera Match (classic)</option><option value="standard">Emulsion Standard</option><option value="vivid">Vivid</option><option value="flat">Flat (for grading)</option></select>`;b.append(pr);
   const ps=$('#profSel',pr);ps.onchange=()=>{A.cur.st.profile=ps.value;commit('Profile: '+ps.options[ps.selectedIndex].text);syncAll();requestRender();};
   const rawTag=el('p','note');rawTag.style.margin='-2px 0 6px';b.append(rawTag);
   const rsw=el('div');rsw.style.margin='0 0 8px';rsw.innerHTML=`<label class="chk"><input type="checkbox" id="rsOn"> Process as RAW</label><p class="note" id="rsNote" style="margin:3px 0 0"></p><label class="chk" style="margin-top:4px"><input type="checkbox" id="rsNew"> Do this for every new JPEG</label>`;b.append(rsw);
   const rsOn=$('#rsOn',rsw),rsNew=$('#rsNew',rsw),rsNote=$('#rsNote',rsw);rsOn.onchange=()=>setRawStyle([A.cur],rsOn.checked);rsNew.onchange=()=>{lsSet('emulsion.jpegRaw',rsNew.checked?'1':'0');onProfileChange();};
   binds.push(()=>{const p=A.cur;rsw.hidden=p.isRaw||!Eng.f16;rsOn.checked=!!p.rawStyle;rsNew.checked=lsGet('emulsion.jpegRaw')!=='0';ps.options[0].text=p.rawStyle?'RAW-style neutral':'Camera neutral';
    rsNote.textContent=p.rawStyle?'Rebuilt as 16-bit with smoothed banding and extra highlight room: pull Exposure or Highlights down to bring back detail near white. Fully blown areas can’t be recovered.':'Rebuilds this JPEG as 16-bit, smooths banding and opens up the highlights, so big edits behave more like a RAW file.';
-   ps.value=A.cur.st.profile||'none';rawTag.hidden=!A.cur.isRaw;if(A.cur.isRaw)rawTag.textContent=`16-bit RAW · highlights roll off softly, so lowering Exposure or Highlights pulls detail back · shot at about ${Math.round(kelvinOf(A.cur,0)/50)*50} K`;});
+   {const so=ps.querySelector('option[value=shot]');if(so)so.hidden=!(p.isRaw&&p.cam);}ps.value=A.cur.st.profile||'none';rawTag.hidden=!A.cur.isRaw;if(A.cur.isRaw)rawTag.textContent=(A.cur.st.profile==='shot'&&A.cur.cam?(A.cur.cam.src==='camera'?'As Shot: matched to the JPEG your camera made from this RAW · ':'As Shot: no camera JPEG found in this file, so a typical camera curve is used · '):'')+`16-bit RAW · highlights roll off softly, so lowering Exposure or Highlights pulls detail back · shot at about ${Math.round(kelvinOf(A.cur,0)/50)*50} K`;});
   const wb=el('div','sub');wb.innerHTML=`<span style="flex:1">White balance</span><select class="sel" id="wbSel" aria-label="White balance preset"><option value="shot">As Shot</option><option value="auto">Auto</option><option value="day" data-raw>Daylight</option><option value="cloud" data-raw>Cloudy</option><option value="shade" data-raw>Shade</option><option value="tung" data-raw>Tungsten</option><option value="fluo" data-raw>Fluorescent</option><option value="flash" data-raw>Flash</option><option value="custom">Custom</option></select><button class="ibtn" id="bWB" title="White balance picker (W)" aria-label="White balance picker">${ic('drop',16)}</button>`;b.append(wb);
   const ws=$('#wbSel',wb);ws.onchange=()=>{const st=A.cur.st,K={day:5500,cloud:6500,shade:7500,tung:2850,fluo:3800,flash:5500}[ws.value];if(ws.value==='shot'){st.temp=0;st.tint=0;}if(ws.value==='auto'){[st.temp,st.tint]=autoWB(A.cur);}if(K&&A.cur.isRaw){st.temp=tempForKelvin(A.cur,K);st.tint=ws.value==='fluo'?12:ws.value==='shade'?-3:0;}st.wb=ws.value;commit('White balance: '+ws.options[ws.selectedIndex].text);syncAll();requestRender();};
   $('#bWB',wb).onclick=()=>setTool(A.tool==='wb'?'edit':'wb');binds.push(()=>{$$('option[data-raw]',ws).forEach(o=>o.hidden=!A.cur.isRaw);ws.value=A.cur.st.wb;$('#bWB').classList.toggle('on',A.tool==='wb');});
@@ -5630,7 +5739,7 @@ async function computeRec(p){if(!p||!p.px)return null;const F=photoStats(p);if(!
  let cand=allPresets().map(pr=>({pr,...recScore(pr,F)})).sort((a,b)=>b.sc-a.sc).slice(0,26);
  const base=sessBase(),st0=p.st,[Wo,Ho]=oriWH(p,st0),cw=st0.crop.w*Wo,ch=st0.crop.h*Ho,k=56/Math.max(cw,ch),w=Math.max(8,Math.round(cw*k)),h=Math.max(8,Math.round(ch*k));
  const night=F.mL<.28&&(F.br>.002||F.hi>Math.max(.42,F.mL*2.6)),target=night?.24:F.mL>.62?.55:.42;let i=0;
- for(const c of cand){try{const st=effective(presetLook(base,c.pr));ensureRasters(p,st);const px=Eng.read(tsrc(p),st,{view:[st.crop.x,st.crop.y,st.crop.w,st.crop.h],baseEV:p.baseEV||0,cropPx:[w,h],layers:layerRenders(st,w,h)},w,h);
+ for(const c of cand){try{const st=effective(presetLook(base,c.pr));ensureRasters(p,st);const px=Eng.read(tsrc(p),st,{view:[st.crop.x,st.crop.y,st.crop.w,st.crop.h],baseEV:p.baseEV||0,cam:p.cam,cropPx:[w,h],layers:layerRenders(st,w,h)},w,h);
    let n=0,m=0,ch=0,cl=0;for(let j=0;j<px.length;j+=4){const L=(.2126*px[j]+.7152*px[j+1]+.0722*px[j+2])/255;m+=L;n++;if(L>.985)ch++;if(L<.012)cl++;}m/=n;ch/=n;cl/=n;
    c.sc-=Math.max(0,ch-.02)*25+Math.max(0,cl-.04)*18+Math.abs(m-target)*3;}catch(e){}
   if(++i%6===0){await yieldUI();if(A.cur!==p||p.id!==tok)return null;}}
@@ -5671,7 +5780,7 @@ function updPresetAmt(){const box=$('#pAmt'),s=A.pSess,ok=s&&A.cur&&s.pid===A.cu
 let ptT=0;function schedPresetThumbs(){clearTimeout(ptT);ptT=setTimeout(presetThumbs,450);}
 async function presetThumbs(){const p=A.cur;if(!p||!pCanv.size||$('#devL').hidden)return;const base=sessBase(),st0=p.st,[Wo,Ho]=oriWH(p,st0),cw=st0.crop.w*Wo,ch=st0.crop.h*Ho,k=150/Math.max(cw,ch);
  const w=Math.max(8,Math.round(cw*k)),h=Math.max(8,Math.round(ch*k)),tok=p.hi+':'+p.id;let i=0;
- for(const[n,cv]of pCanv){const pr=allPresets().find(x=>x.n===n);if(!pr)continue;const st=effective(presetLook(base,pr));ensureRasters(p,st);const px=Eng.read(tsrc(p),st,{view:[st.crop.x,st.crop.y,st.crop.w,st.crop.h],baseEV:p.baseEV||0,cropPx:[w,h],layers:layerRenders(st,w,h)},w,h);
+ for(const[n,cv]of pCanv){const pr=allPresets().find(x=>x.n===n);if(!pr)continue;const st=effective(presetLook(base,pr));ensureRasters(p,st);const px=Eng.read(tsrc(p),st,{view:[st.crop.x,st.crop.y,st.crop.w,st.crop.h],baseEV:p.baseEV||0,cam:p.cam,cropPx:[w,h],layers:layerRenders(st,w,h)},w,h);
   const idat=new ImageData(new Uint8ClampedArray(px.buffer),w,h);for(const c of(Array.isArray(cv)?cv:[cv])){if(c.width!==w||c.height!==h){c.width=w;c.height=h;}c.getContext('2d').putImageData(idat,0,0);}
   if(++i%5===0){await yieldUI();if(A.cur!==p||p.hi+':'+p.id!==tok)return;}}}
 function renderHistory(){const p=A.cur,l=$('#histList');if(!p)return;let h='';for(let i=p.hist.length-1;i>=0;i--){const e=p.hist[i];h+=`<button class="li ${i===p.hi?'on':''} ${i>p.hi?'fut':''}" data-i="${i}"><span>${esc(e.l)}</span><i>${i}</i></button>`;}l.innerHTML=h;
@@ -5683,7 +5792,7 @@ let histT=0,thumbDirty=new Set(),hData=null;
 function schedHist(){clearTimeout(histT);histT=setTimeout(doHist,70);}
 function schedThumb(){if(A.cur){thumbDirty.add(A.cur.id);A.cur.edited=JSON.stringify(A.cur.st)!==DEFJ;}schedHist();}
 function smallRender(p,st,maxE){const[Wo,Ho]=oriWH(p,st),cw=st.crop.w*Wo,ch=st.crop.h*Ho,k=maxE/Math.max(cw,ch),w=Math.max(8,Math.round(cw*k)),h=Math.max(8,Math.round(ch*k));ensureRasters(p,st);
- return{px:Eng.read(tsrc(p),st,{view:[st.crop.x,st.crop.y,st.crop.w,st.crop.h],baseEV:p.baseEV||0,cropPx:[w,h],layers:layerRenders(st,w,h)},w,h),w,h};}
+ return{px:Eng.read(tsrc(p),st,{view:[st.crop.x,st.crop.y,st.crop.w,st.crop.h],baseEV:p.baseEV||0,cam:p.cam,cropPx:[w,h],layers:layerRenders(st,w,h)},w,h),w,h};}
 function setThumb(p,px,w,h){const c=el('canvas');c.width=w;c.height=h;c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.buffer),w,h),0,0);p.thumb=c.toDataURL('image/jpeg',.86);
  $$(`img[data-pid="${p.id}"]`).forEach(i=>i.src=p.thumb);if(p===A.cur)$('#navImg').src=p.thumb;$$(`.fi[data-id="${p.id}"]`).forEach(f=>{const e=f.querySelector('.ed');if(p.edited&&!e)f.insertAdjacentHTML('beforeend','<span class="ed"></span>');if(!p.edited&&e)e.remove();});}
 function refreshThumb(p){p.edited=JSON.stringify(p.st)!==DEFJ;const r=smallRender(p,effective(p.st),300);setThumb(p,r.px,r.w,r.h);}
@@ -5779,14 +5888,14 @@ const Store={local:new Map(),cloud:null,state:'local',sigs:new Map(),timers:new 
  /* ---------- records ---------- */
  histOf(p){const H=p.hist||[];if(H.length<=80)return{hist:H,hi:p.hi};const cut=H.length-79;return{hist:[H[0],...H.slice(cut)],hi:p.hi>=cut?p.hi-cut+1:0};},
  record(p){const h=Store.histOf(p);return{v:1,sid:Store.sidOf(p),name:p.name,W:p.W,H:p.H,added:p.added||Date.now(),updated:p.updatedAt||Date.now(),rating:p.rating|0,flag:p.flag|0,
-  sample:!!p.sample,isRaw:!!p.isRaw,raw:p.isRaw?{baseEV:p.baseEV||0,mired:p.mired??null}:null,exif:p.exif||null,st:JSON.stringify(p.st),hist:JSON.stringify(h.hist),hi:h.hi,
+  sample:!!p.sample,isRaw:!!p.isRaw,raw:p.isRaw?{baseEV:p.baseEV||0,cam:p.cam,mired:p.mired??null,cam:p.cam||null}:null,exif:p.exif||null,st:JSON.stringify(p.st),hist:JSON.stringify(h.hist),hi:h.hi,
   snaps:JSON.stringify(p.snaps||[]),orig:p.cloudOrig||null,small:p.cloudSmall||null,lay:p.layerAssets||null,rs:!!p.rawStyle,otype:p.otype||(p.blob&&p.blob.type)||'',osize:p.osize||(p.blob&&p.blob.size)||0};},
  applyRec(p,r){try{const st=Object.assign(clone(DEF),JSON.parse(r.st));p.st=st;let H=null;try{H=r.hist?JSON.parse(r.hist):null;}catch(e){}
    p.hist=H&&H.length?H:[{l:'Restored',s:JSON.stringify(st),t:r.updated||Date.now()}];p.hi=clamp(r.hi??p.hist.length-1,0,p.hist.length-1);
    if(H&&H.length&&p.hist[p.hi].s!==JSON.stringify(st)){p.hist.push({l:'Synced',s:JSON.stringify(st),t:r.updated||Date.now()});p.hi=p.hist.length-1;}
    p.snaps=r.snaps?JSON.parse(r.snaps):[];}catch(e){console.error('restore',e);}
   p.rating=r.rating|0;p.flag=r.flag|0;if(!p.sample&&r.name)p.name=r.name;p.updatedAt=r.updated||0;p.cloudOrig=r.orig||null;p.cloudSmall=r.small||null;p.layerAssets=r.lay||null;p.rawStyle=!!r.rs;p.otype=r.otype||'';p.osize=r.osize||0;
-  if(r.isRaw){p.isRaw=true;if(r.raw){p.baseEV=r.raw.baseEV||0;p.mired=r.raw.mired;}}p.edited=JSON.stringify(p.st)!==DEFJ;Store.sigs.set(p.sid,Store.sig(p));},
+  if(r.isRaw){p.isRaw=true;if(r.raw){p.baseEV=r.raw.baseEV||0;p.mired=r.raw.mired;if(r.raw.cam)p.cam=r.raw.cam;}}p.edited=JSON.stringify(p.st)!==DEFJ;Store.sigs.set(p.sid,Store.sig(p));},
  sig:p=>`${p.rawStyle?1:0}|${p.hi}|${p.hist.length}|${(p.hist[p.hi]||{}).t}|${p.rating}|${p.flag}|${(p.snaps||[]).length}|${p.name}|${p.layerSig||''}`,
  async lazyFrom(r,small){let bm=null;try{bm=await createImageBitmap(small);}catch(e){}
   if(!bm){const c=el('canvas');c.width=Math.max(1,Math.round(320*r.W/Math.max(r.W,r.H)));c.height=Math.max(1,Math.round(320*r.H/Math.max(r.W,r.H)));const g=c.getContext('2d');g.fillStyle='#2a2a2e';g.fillRect(0,0,c.width,c.height);bm=c;}
@@ -5859,8 +5968,8 @@ const Store={local:new Map(),cloud:null,state:'local',sigs:new Map(),timers:new 
    if(!blob&&p.cloudOrig){const t=toast(`Downloading ${p.name} from your account…`,120000);try{blob=await Store.fetchOrig(p.cloudOrig);}finally{t.remove();}if(blob)IDB.put('blobs','orig:'+p.sid,blob);}
    if(!blob)throw new Error(Store.cloud?'its original hasn’t finished uploading from the device you imported it on':'its original isn’t on this device');
    if(p.isRaw){const tt=toast(`Developing ${p.name}…`,120000);try{const r=await decodeRaw(blob,true,s=>{tt.textContent=`${p.name}: ${s.toLowerCase()}…`;});
-     p.raw16={w:r.w,h:r.h,data:r.data,colors:r.colors};p.baseEV=rawBaseEV(r);p.mired=rawMired(r.meta);}finally{tt.remove();}}
-   p.blob=blob;p.lazy=false;})();
+     p.raw16={w:r.w,h:r.h,data:r.data,colors:r.colors};p.baseEV=rawBaseEV(r);p.mired=rawMired(r.meta);if(!p.cam){tt.textContent=`${p.name}: matching your camera…`;p.cam=await camMatch(blob,r);if(p.hist&&p.hist.length===1&&p.st.profile==='camera'){p.st.profile='shot';p.hist[0].s=JSON.stringify(p.st);}p.camNew=true;}}finally{tt.remove();}}
+   p.blob=blob;p.lazy=false;if(p.camNew){p.camNew=false;try{IDB.put('photos',p.sid,Store.record(p));Store.pushCloud(p);setTimeout(()=>{try{refreshThumb(p);}catch(e){}},0);}catch(e){}}})();
   try{await p._ens;}catch(e){p._ens=null;throw e;}},
  /* ---------- saving ---------- */
  added(p){Store.sidOf(p);if(!Store.askedPersist){Store.askedPersist=1;try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist().catch(()=>{});}catch(e){}}p.updatedAt=Date.now();p.otype=(p.blob&&p.blob.type)||'';p.osize=(p.blob&&p.blob.size)||0;
@@ -6270,7 +6379,7 @@ async function renderExport(p,o,prog,stage){if(o.fmt==='dng'){stage&&stage(p.isR
  ensureRasters(p,st);const lays=layerRenders(st,W,H);stage&&stage('Rendering…');
  const out=new Uint8ClampedArray(W*H*4),T=2048,c=st.crop,xs={none:0,screen:20,print:40}[o.sharp]||0,tiles=Math.ceil(W/T)*Math.ceil(H/T);let n=0;
  for(let ty=0;ty<H;ty+=T)for(let tx=0;tx<W;tx+=T){const tw=Math.min(T,W-tx),th=Math.min(T,H-ty);
-  const px=Eng.read(S,st,{view:[c.x+tx/W*c.w,c.y+ty/H*c.h,tw/W*c.w,th/H*c.h],xs,baseEV:p.baseEV||0,cropPx:[W,H],layers:lays},tw,th);
+  const px=Eng.read(S,st,{view:[c.x+tx/W*c.w,c.y+ty/H*c.h,tw/W*c.w,th/H*c.h],xs,baseEV:p.baseEV||0,cam:p.cam,cropPx:[W,H],layers:lays},tw,th);
   for(let r=0;r<th;r++)out.set(px.subarray(r*tw*4,(r+1)*tw*4),((ty+r)*W+tx)*4);prog&&prog(++n/tiles);await yieldUI();}
  if(tmp)S.dispose();
  const cv=el('canvas');cv.width=W;cv.height=H;const g=cv.getContext('2d');g.putImageData(new ImageData(out,W,H),0,0);
@@ -6301,7 +6410,7 @@ async function makeReel(o){const p=A.cur;if(!p||!A.S||A.busyVid)return null;A.bu
   let steps=[before,st];if(o.style==='replay'){const hs=p.hist.slice(0,p.hi+1).map(h=>{try{return fillSt(clone(effective(fillSt(JSON.parse(h.s)))));}catch(e){return null;}}).filter(Boolean);const K=Math.min(10,hs.length-1);steps=[before];for(let i=1;i<=K;i++)steps.push(hs[Math.round(i*(hs.length-1)/K)]);if(steps.length<2)steps.push(st);}
   for(const s2 of steps){let w=0;while((ensureRasters(p,s2)||smartBusy||dblBusy)&&w++<400)await new Promise(r=>setTimeout(r,120));}
   const Z=o.zoom?1.12:1,RW=Math.round(W*Z/2)*2,RH=Math.round(H*Z/2)*2,arO=W/H;let vw=c.w,vh=c.h;if(arC>arO)vw=c.w*arO/arC;else vh=c.h*arC/arO;const view=[c.x+(c.w-vw)/2,c.y+(c.h-vh)/2,vw,vh],cpw=RW*c.w/vw,cph=RH*c.h/vh;
-  const frames=[];for(let i=0;i<steps.length;i++){const s2=steps[i];ensureRasters(p,s2);const px=Eng.read(A.S,s2,{view,baseEV:p.baseEV||0,cropPx:[cpw,cph],layers:layerRenders(s2,cpw,cph)},RW,RH);
+  const frames=[];for(let i=0;i<steps.length;i++){const s2=steps[i];ensureRasters(p,s2);const px=Eng.read(A.S,s2,{view,baseEV:p.baseEV||0,cam:p.cam,cropPx:[cpw,cph],layers:layerRenders(s2,cpw,cph)},RW,RH);
    const cv=el('canvas');cv.width=RW;cv.height=RH;cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.buffer),RW,RH),0,0);frames.push(cv);prog(.2*(i+1)/steps.length);await yieldUI();}
   const ease=t=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;
   const draw=(i,g)=>{const t=i/(n-1),z=1+(Z-1)*ease(t),sw=RW/z,sh=RH/z,sx=(RW-sw)/2,sy=(RH-sh)/2,blit=(cv,a=1)=>{g.globalAlpha=a;g.drawImage(cv,sx,sy,sw,sh,0,0,W,H);g.globalAlpha=1;};
@@ -6374,7 +6483,7 @@ function copySettings(){const s={};COPYK.forEach(k=>s[k]=clone(A.cur.st[k]));s.m
 const freshMasks=ms=>clone(ms||[]).map(m=>{m.id=uidc();m.comps.forEach(c=>c.id=uidc());return m;});
 function pasteSettings(){if(!A.clipbd){toast('Copy settings first (Ctrl+Shift+C)');return;}const t=A.module==='library'?selTargets():[A.cur];t.forEach(p=>{Object.assign(p.st,clone(A.clipbd));if(A.clipbd.masks)p.st.masks=freshMasks(A.clipbd.masks);if(p===A.cur)commit('Paste settings');else{pushHist(p,'Paste settings');refreshThumb(p);}});afterState();renderFilm();if(A.module==='library')renderLibrary();toast(`Settings pasted to ${t.length} photo${t.length>1?'s':''}`);}
 function prevSettings(){const p=A.photos.find(x=>x.id===A.prevId);if(!p||p===A.cur){toast('Open another photo first, then come back');return;}COPYK.forEach(k=>A.cur.st[k]=clone(p.st[k]));A.cur.st.masks=freshMasks(p.st.masks);commit('Previous settings');afterState();}
-function resetAll(){A.cur.st=clone(DEF);if(A.cur.isRaw)A.cur.st.profile='camera';commit('Reset');afterState();}
+function resetAll(){A.cur.st=clone(DEF);if(A.cur.isRaw)A.cur.st.profile=A.cur.cam?'shot':'camera';commit('Reset');afterState();}
 $('#bPrevS').onclick=prevSettings;$('#bReset').onclick=resetAll;
 document.addEventListener('keydown',e=>{if(A.cvOpen)return;if(A.modal){if(e.key==='Escape')A.modal.close();return;}
  const t=e.target,typing=t.matches&&t.matches('input:not([type=range]):not([type=checkbox]),textarea,select');if(typing||!A.cur)return;

@@ -1,5 +1,5 @@
 /* Emulsion offline cache. Pages: network first, so updates arrive. Everything else: cache first. */
-const V='emulsion-45921d1cc9';
+const V='emulsion-ba461fcdfa';
 const CORE=['./','./index.html','./mobile/','./mobile/index.html','./libraw-0221.wasm','./manifest.webmanifest','./mobile/manifest.webmanifest',
  './icons/icon-192.png','./icons/icon-512.png','./icons/apple-touch-icon.png'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(V).then(c=>c.addAll(CORE)).then(()=>self.skipWaiting()));});
